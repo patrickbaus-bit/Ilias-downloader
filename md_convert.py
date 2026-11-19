@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -28,7 +29,7 @@ import settings
 from converters import SUPPORTED
 
 # Raise when the output format changes so existing Markdown files are regenerated.
-CONVERTER_VERSION = 3
+CONVERTER_VERSION = 4
 SKIP_DIRS: set[str] = set()
 MANIFEST = ".ilias-md-manifest.json"
 INDEX = "INDEX.md"
@@ -58,19 +59,43 @@ Stelle im Original findet:
   Excel-Zeilennummer; Zelle C5 = Spalte C, Zeile 5. Formeln stehen unter jeder Tabelle.
 - Word-Dateien haben keine festen Seitenzahlen; verweise auf Überschriften oder zitiere den Wortlaut.
 
-## Text aus Bildern
+## Abbildungen: bitte ansehen
 
-Zeilen mit `>` nach `[Abbildung – Text per OCR]` wurden per Texterkennung aus Grafiken,
-Screenshots oder Scans gelesen. Sie geben den Text der Grafik wieder, nicht ihre Form
-(keine Linien, Pfeile, Achsen). OCR kann einzelne Zeichen falsch lesen – bei Zahlen, die
-für eine Antwort entscheidend sind, auf mögliche Erkennungsfehler hinweisen.
+Grafiken, Diagramme, Fotos und Screenshots liegen als Bilddateien neben der Markdown-Datei,
+im Ordner `<Dateiname>.abbildungen/`. An der Stelle, an der die Abbildung im Original steht,
+findest du einen Block wie diesen:
+
+    > [Abbildung 2 auf Seite 12 – oben rechts, ca. 30 % der Fläche · Bild ansehen: `Kurs/Vorlesung/Folien.abbildungen/S012-2.png`]
+    > ![Abbildung 2 auf Seite 12](Folien.abbildungen/S012-2.png)
+    > Text in der Abbildung (per OCR):
+    > …
+
+- Der Pfad hinter „Bild ansehen“ gilt ab diesem Markdown-Ordner (dem Ordner mit `INDEX.md`).
+  Der Link in der zweiten Zeile gilt ab der Markdown-Datei. Beide zeigen auf dasselbe Bild.
+- **Öffne die Bilddatei und sieh sie dir an, bevor du etwas über die Abbildung sagst** – immer,
+  wenn die Frage die Seite oder Folie betrifft oder von einem Diagramm, einer Skizze, einer
+  Tabelle im Bild oder einer Formel im Bild abhängen kann. Der OCR-Text gibt nur die Beschriftung
+  wieder, nicht Linien, Pfeile, Achsen, Kurvenverläufe oder Farben.
+- Kannst du keine Dateien öffnen, sage das und bitte den Menschen, dir das Bild zu geben
+  (Pfad nennen) oder die Stelle im Original anzusehen (Seite/Folie und Lage nennen).
+- Die Lage („oben rechts“, „Mitte“, „fast die ganze Seite“) bezieht sich auf die Seite oder Folie
+  des Originals. Nenne sie zusammen mit der Seitenzahl, wenn du auf eine Abbildung verweist.
+- Dateinamen: `S012-2` = Seite 12, zweite Abbildung; `F007-1` = Folie 7, erste Abbildung;
+  `A003` = drittes Bild eines Word-Dokuments. Erscheint dieselbe Grafik auf mehreren Seiten,
+  verweisen alle Stellen auf dieselbe Datei.
+- Logos und Grafiken der Folienvorlage sind weggelassen.
+
+OCR kann einzelne Zeichen falsch lesen – bei Zahlen, die für eine Antwort entscheidend sind,
+im Bild nachsehen. Ein Block `[… – Text per OCR]` ohne Bildpfad ist Text aus einer kleinen Grafik.
 `[Seite ohne Textebene – gesamter Text per OCR]` kennzeichnet Scans oder Seiten, deren Schrift
 nur als Grafik vorliegt; `[Textebene unlesbar – …]` Seiten mit defekter Schriftkodierung.
 
 ## Grenzen
 
-Diagramme, Formelsatz und Layout sind nur als Text enthalten. Wenn eine Frage von einer
-Grafik abhängt, die hier nur als `[Abbildung]` erscheint, sage das und verweise auf die Seite.
+Formelsatz und Layout sind nur als Text enthalten. Gescannte Seiten (`[Seite ohne Textebene …]`)
+haben keine eigenen Bilddateien: Hängt eine Frage dort an einer Skizze, verweise auf die Seite des
+Originals. Dasselbe gilt für ein `[Abbildung]` ohne Bildpfad und für
+`Bildformat nicht lesbar`: sage, dass du die Grafik nicht sehen kannst, und nenne die Stelle.
 """
 
 
@@ -133,7 +158,13 @@ def front_matter(relative: Path, stats: dict) -> str:
         lines.append(f"seiten: {stats['seiten']}")
     if stats.get("folien"):
         lines.append(f"folien: {stats['folien']}")
+    if stats.get("abbildungen"):
+        lines.append(f"abbildungen: {stats['abbildungen']}")
+        lines.append(f"abbildungen_ordner: {json.dumps(stats['abbildungen_ordner'], ensure_ascii=False)}")
     notes = []
+    if stats.get("abbildungen"):
+        notes.append("Abbildungen liegen als Bilddateien im Ordner abbildungen_ordner (Pfad ab dem Markdown-Ordner): "
+                     "vor Aussagen über eine Abbildung die Bilddatei öffnen und ansehen")
     if stats.get("ocr_seiten"):
         notes.append(f"Seiten per OCR erkannt: {_ranges(stats['ocr_seiten'])}")
     if stats.get("ohne_text"):
@@ -162,12 +193,31 @@ def _ranges(numbers: list[int]) -> str:
     return ", ".join(spans)
 
 
-def convert_one(source: Path, target: Path, relative: Path) -> None:
-    """Worker: write one Markdown file atomically."""
+def figures_dir(markdown: Path) -> Path:
+    """Folder with the pictures of one Markdown file: 'X.md' -> 'X.abbildungen'."""
+    return markdown.with_name(f"{markdown.stem}.abbildungen")
+
+
+def remove_output(markdown: Path) -> None:
+    markdown.unlink(missing_ok=True)
+    shutil.rmtree(figures_dir(markdown), ignore_errors=True)
+
+
+def convert_one(source: Path, target: Path, relative: Path, out: Path | None = None) -> None:
+    """Worker: write one Markdown file atomically, with its pictures in a folder next to it.
+
+    out is the Markdown path relative to the Markdown root; the text names the pictures by it.
+    """
     import converters
 
-    body, stats = converters.convert(source)
+    folder = figures_dir(target)
+    body, stats, files = converters.convert(source, figures_dir(out or Path(target.name)))
     target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(folder, ignore_errors=True)  # pictures of the previous version
+    if files:
+        folder.mkdir()
+        for name, data in files.items():
+            (folder / name).write_bytes(data)
     temporary = target.with_name(f".{target.name}.part")
     temporary.write_text(front_matter(relative, stats) + body.rstrip() + "\n", encoding="utf-8")
     temporary.replace(target)
@@ -180,7 +230,7 @@ def write_index(target_root: Path, manifest: dict) -> None:
             courses.setdefault(Path(relative).parts[0], []).append((entry["out"], relative))
     lines = ["# Kursmaterial als Markdown", "",
              f"Automatisch erzeugt am {date.today().isoformat()}. Lies zuerst [{GUIDE}]({quote(GUIDE)}) "
-             "(Seitenmarker, OCR, Excel-Zellbezüge). Jede Datei nennt im Kopf ihr Original (`quelle`).", ""]
+             "(Seitenmarker, Abbildungen als Bilddateien, OCR, Excel-Zellbezüge). Jede Datei nennt im Kopf ihr Original (`quelle`).", ""]
     for course, items in courses.items():
         lines += [f"## {course}", ""]
         lines += [f"- [{Path(out).relative_to(course).with_suffix('')}]({quote(out)}) ← `{source}`" for out, source in items]
@@ -228,7 +278,7 @@ def run(source_root: Path, target_root: Path, timeout: int, retry_failed: bool,
         for key in [key for key in manifest if key not in current]:
             out = manifest.pop(key).get("out")
             if out and not any(e.get("out") == out for e in manifest.values()):
-                (target_root / out).unlink(missing_ok=True)
+                remove_output(target_root / out)
                 removed += 1
     if removed:
         print(f"Markdown: {removed} Dateien entfernt, deren Original nicht mehr existiert", flush=True)
@@ -246,7 +296,7 @@ def run(source_root: Path, target_root: Path, timeout: int, retry_failed: bool,
         ):
             continue
         if entry.get("out") and entry["out"] != out:
-            (target_root / entry["out"]).unlink(missing_ok=True)
+            remove_output(target_root / entry["out"])
         pending.append((relative, stat))
 
     print(f"Markdown: {len(relatives)} Originale, {len(pending)} neu oder geändert", flush=True)
@@ -267,7 +317,8 @@ def run(source_root: Path, target_root: Path, timeout: int, retry_failed: bool,
             return "abgebrochen", 0.0
         worker = subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), "--worker",
-             str(source_root / relative), str(target_root / names[relative]), relative.as_posix()],
+             str(source_root / relative), str(target_root / names[relative]), relative.as_posix(),
+             names[relative].as_posix()],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
         )
         with lock:
@@ -332,15 +383,15 @@ def main() -> None:
     parser.add_argument("--jobs", type=int, default=max(1, min(4, (os.cpu_count() or 2) // 2)),
                         help="Parallele Konvertierungen")
     parser.add_argument("--list", type=Path, help="Nur diese Dateien (Textdatei, ein Pfad relativ zur Quelle je Zeile)")
-    parser.add_argument("--worker", nargs=3, metavar=("QUELLE", "ZIEL", "RELATIV"), help=argparse.SUPPRESS)
+    parser.add_argument("--worker", nargs=4, metavar=("QUELLE", "ZIEL", "RELATIV", "AUSGABE"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
         import converters
 
-        source, target, relative = args.worker
+        source, target, relative, out = args.worker
         code = 0
         try:
-            convert_one(Path(source), Path(target), Path(relative))
+            convert_one(Path(source), Path(target), Path(relative), Path(out))
         except converters.ConversionError as exc:
             print(exc, file=sys.stderr)
             code = 2

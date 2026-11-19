@@ -119,19 +119,22 @@ Im Zielordner entsteht ein Unterordner pro Kurs, darin:
 
 ```
 Vorlesung/                 Folien, Skripte, Handouts
-Übung/Aufgaben/            Übungsblätter
-Übung/Loesungen/           Lösungen
-Tutorium/Aufgaben/
+Vorlesung/Literatur/       Literatur
+Übung/Aufgaben/            Übungsblätter (auch englische „Exercise“/„Tutorial“)
+Übung/Loesungen/           Lösungen dazu
+Tutorium/Aufgaben/         Tutoriumsblätter
 Tutorium/Loesungen/
-Prüfung/Aufgaben/          Altklausuren
-Prüfung/Loesungen/
-Prüfung/Aufgaben_mit_Loesungen/
+Prüfung/                   Klausurregeln, Taschenrechnerliste, Deckblatt
+Prüfung/Aufgaben/          Altklausuren, Probeklausuren
+Prüfung/Loesungen/         Lösungen (auch Klausuren mit Lösung)
 Lernmaterial/              Vokabeln, Grammatik, Cheat Sheets, Formelsammlungen
 Organisatorisches/         Syllabus, Termine, Infoblätter
 Sonstiges/                 alles, was keiner Regel entspricht
 ```
 
 Die Einordnung richtet sich nach Datei- und ILIAS-Ordnernamen. Du kannst Dateien danach frei verschieben oder umbenennen, sie werden trotzdem nicht erneut heruntergeladen. Gibt es eine Datei mit gleichem Namen, aber neuem Inhalt, wird die neue Version mit einem kurzen Kürzel am Namensende daneben gelegt.
+
+**Spiegel:** Der Downloader lädt zuerst in einen eigenen Ordner (`~/Library/Application Support/ILIAS Downloader/Spiegel`) und kopiert von dort in deinen Materialordner. Dort wird nie etwas überschrieben oder gelöscht. Was du im Materialordner löschst, kommt nicht wieder. Soll eine gelöschte Datei doch zurückkommen, lösche sie auch im Spiegel und den zugehörigen Eintrag in `kopiert.json`, oder lösche Spiegel und `kopiert.json` ganz. Der Spiegel belegt auf dem Mac in der Regel keinen zusätzlichen Platz, solange du die Kopie im Materialordner nicht veränderst (APFS-Klon).
 
 **Kursordner umbenennen oder zusammenlegen:** Die Kursauswahl steht in `~/Library/Application Support/ILIAS Downloader/courses.json`. Dort kannst du den Ordnernamen ändern (vorher den Ordner im Finder genauso umbenennen) oder eine Tutoriumsgruppe zu einem Kurs hinzufügen:
 
@@ -188,6 +191,7 @@ Danach den Downloader-Ordner löschen. Deine heruntergeladenen Kursmaterialien b
 |---|---|
 | Programm | dieser Ordner |
 | Python-Umgebung, Einstellungen, Kursauswahl, ILIAS-Sitzung, Protokoll | `~/Library/Application Support/ILIAS Downloader/` |
+| Spiegel der geladenen Dateien, Prüfsummen (`hash-cache.json`), Liste des Kopierten (`kopiert.json`) | `~/Library/Application Support/ILIAS Downloader/` |
 | Uni-ID und Passwort | macOS-Schlüsselbund, Eintrag „ILIAS Downloader – Uni Mannheim“ |
 | Zeitplan | `~/Library/LaunchAgents/de.ilias-downloader.daily.plist` |
 

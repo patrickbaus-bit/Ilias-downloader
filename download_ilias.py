@@ -6,9 +6,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import html
+import json
 import mimetypes
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -88,11 +90,68 @@ def response_filename(url: str, headers: dict[str, str], label: str) -> str:
     return safe_name(name, "ilias-datei")
 
 
-def existing_hashes(course_dir: Path) -> set[str]:
+def write_json(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def read_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+class HashCache:
+    """SHA-256 per file, valid as long as size and modification time are unchanged.
+
+    os.stat() never downloads a cloud file, so known files are checked without reading them.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.entries: dict[str, list] = read_json(path)
+        self.seen: set[str] = set()
+
+    def lookup(self, path: Path, info: os.stat_result) -> str | None:
+        key = str(path)
+        self.seen.add(key)
+        entry = self.entries.get(key)
+        if isinstance(entry, list) and len(entry) == 3 and entry[:2] == [info.st_size, info.st_mtime_ns]:
+            return entry[2]
+        return None
+
+    def store(self, path: Path, info: os.stat_result, digest: str) -> None:
+        self.entries[str(path)] = [info.st_size, info.st_mtime_ns, digest]
+        self.seen.add(str(path))
+
+    def forget_missing(self, directory: Path) -> None:
+        """Drop entries below directory that the last scan did not see (deleted or moved files)."""
+        prefix = str(directory) + os.sep
+        for key in [key for key in self.entries if key.startswith(prefix) and key not in self.seen]:
+            del self.entries[key]
+
+    def save(self) -> None:
+        write_json(self.path, self.entries)
+
+
+def file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def existing_hashes(course_dir: Path, cache: HashCache) -> set[str]:
     # Generated Markdown/assets are not downloaded course originals. In particular,
     # reading cloud-backed generated files can block indefinitely.
     hashes = set()
     skipped = 0
+    cached = 0
 
     hash_worker = """import hashlib, pathlib, sys
 p = pathlib.Path(sys.argv[1])
@@ -114,6 +173,17 @@ print(h.hexdigest())
             path = Path(directory) / name
             if name.startswith('.') or path.is_symlink():
                 continue
+            try:
+                info = path.stat()
+            except OSError as exc:
+                skipped += 1
+                print(f"  lokale Datei übersprungen: {path.relative_to(course_dir)} ({exc})", flush=True)
+                continue
+            known = cache.lookup(path, info)
+            if known:
+                hashes.add(known)
+                cached += 1
+                continue
             worker = None
             try:
                 # Isolate filesystem reads: a cloud-provider read may not respond
@@ -126,6 +196,7 @@ print(h.hexdigest())
                 digest = output.decode().strip()
                 if re.fullmatch(r'[0-9a-f]{64}', digest):
                     hashes.add(digest)
+                    cache.store(path, info, digest)
             except (OSError, subprocess.TimeoutExpired) as exc:
                 skipped += 1
                 reason = 'Datei reagiert nicht innerhalb von 5 Sekunden' if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
@@ -142,7 +213,9 @@ print(h.hexdigest())
                         worker.stdout.close()
                     if worker.stderr:
                         worker.stderr.close()
-    print(f"  {len(hashes)} Dateiinhalte geprüft, {skipped} lokale Dateien übersprungen", flush=True)
+    cache.forget_missing(course_dir)
+    print(f"  {len(hashes)} Dateiinhalte geprüft ({cached} aus dem Cache), "
+          f"{skipped} lokale Dateien übersprungen", flush=True)
     return hashes
 
 
@@ -444,7 +517,9 @@ def content_links(page: Page) -> list[tuple[str, str]]:
     )
 
 
-def save_file(page: Page, url: str, label: str, course_name: str, course_dir: Path, hashes: set[str]) -> int:
+def save_file(page: Page, url: str, label: str, course_name: str, course_dir: Path, hashes: set[str],
+              cache: HashCache) -> int:
+    """Download one file into the mirror (course_dir lies in settings.MIRROR_DIR)."""
     cookies = page.context.cookies([url])
     cookie_header = "; ".join(f"{item['name']}={item['value']}" for item in cookies)
     request = Request(url, headers={"Cookie": cookie_header, "User-Agent": "Mozilla/5.0"})
@@ -479,6 +554,7 @@ def save_file(page: Page, url: str, label: str, course_name: str, course_dir: Pa
             temporary.replace(target)
             temporary = None
             hashes.add(digest)
+            cache.store(target, target.stat(), digest)
             print(f"  neu: {target.relative_to(course_dir)}")
             return 1
     finally:
@@ -486,10 +562,85 @@ def save_file(page: Page, url: str, label: str, course_name: str, course_dir: Pa
             temporary.unlink(missing_ok=True)
 
 
-def crawl_course(page: Page, course_name: str, starts: tuple[str, ...], root: Path, depth: int) -> int:
+def copy_file(source: Path, destination: Path, digest: str) -> None:
+    """Copy via a hidden temporary name, so an interrupted copy never looks like a finished file.
+    `cp -c` clones on APFS (no extra disk space while both copies are unchanged)."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(f".ilias-{digest[:12]}.part")
+    try:
+        result = subprocess.run(["/bin/cp", "-c", "-p", str(source), str(temporary)], capture_output=True)
+        if result.returncode:
+            shutil.copy2(source, temporary)
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def publish_course(course_name: str, mirror_root: Path, root: Path, cache: HashCache,
+                   published: dict[str, str], target_hashes: set[str]) -> int:
+    """Copy new mirror files into the material folder, only in that direction.
+
+    Never overwrites or deletes anything there: a different file with the same name gets the
+    content hash as suffix, as before. What you delete there is not copied again (published).
+    A file whose content already lies somewhere in the course folder (renamed or moved) is skipped.
+    """
+    mirror_dir, course_dir = mirror_root / course_name, root / course_name
+    copied = 0
+    for directory, subdirs, filenames in os.walk(mirror_dir):
+        subdirs[:] = sorted(name for name in subdirs if not name.startswith("."))
+        for name in sorted(filenames):
+            source = Path(directory) / name
+            if name.startswith(".") or source.is_symlink():
+                continue
+            relative = source.relative_to(mirror_dir)
+            key = f"{course_name}/{relative.as_posix()}"
+            info = source.stat()
+            digest = cache.lookup(source, info)
+            if not digest:
+                digest = file_digest(source)
+                cache.store(source, info, digest)
+            if published.get(key) == digest:
+                continue
+            if digest not in target_hashes:
+                target = course_dir / relative
+                if target.exists() or target.is_symlink():
+                    target = target.with_name(f"{target.stem}-{digest[:8]}{target.suffix}")
+                if not (target.exists() or target.is_symlink()):
+                    try:
+                        copy_file(source, target, digest)
+                    except OSError as exc:
+                        print(f"  nicht in den Materialordner kopiert: {relative} ({exc})", file=sys.stderr)
+                        continue
+                    target_hashes.add(digest)
+                    copied += 1
+            published[key] = digest
+    if copied:
+        print(f"  {copied} Dateien in den Materialordner kopiert", flush=True)
+    return copied
+
+
+def crawl_course(page: Page, course_name: str, starts: tuple[str, ...], root: Path, depth: int,
+                 cache: HashCache, published: dict[str, str]) -> int:
     course_dir = root / course_name
     course_dir.mkdir(parents=True, exist_ok=True)
-    hashes = existing_hashes(course_dir)
+    mirror_dir = settings.MIRROR_DIR / course_name
+    mirror_dir.mkdir(parents=True, exist_ok=True)
+    target_hashes = existing_hashes(course_dir, cache)
+    # Everything ever downloaded stays in the mirror: files deleted in the material folder
+    # are therefore not downloaded again.
+    hashes = target_hashes | existing_hashes(mirror_dir, cache)
+    cache.save()
+    try:
+        return download_course(page, course_name, starts, mirror_dir, depth, hashes, cache)
+    finally:  # also after an aborted run: what is in the mirror goes into the material folder
+        publish_course(course_name, settings.MIRROR_DIR, root, cache, published, target_hashes)
+        cache.save()
+        write_json(settings.PUBLISHED_FILE, published)
+
+
+def download_course(page: Page, course_name: str, starts: tuple[str, ...], course_dir: Path, depth: int,
+                    hashes: set[str], cache: HashCache) -> int:
+    """Crawl one course on ILIAS and download new files into course_dir (its folder in the mirror)."""
     queue = deque((f"https://{HOST}/goto.php/{start}", 0, "") for start in starts)
     visited: set[str] = set()
     count = 0
@@ -501,7 +652,7 @@ def crawl_course(page: Page, course_name: str, starts: tuple[str, ...], root: Pa
         visited.add(key)
         try:
             if FILE_LINK.search(url):
-                count += save_file(page, url, label, course_name, course_dir, hashes)
+                count += save_file(page, url, label, course_name, course_dir, hashes, cache)
                 continue
             response = page.goto(url, wait_until="domcontentloaded", timeout=45_000)
             if response is None or not ilias_url(page.url):
@@ -510,15 +661,19 @@ def crawl_course(page: Page, course_name: str, starts: tuple[str, ...], root: Pa
                 raise RuntimeError("ILIAS-Sitzung abgelaufen. Bitte erneut anmelden und starten.")
             content_type = (response.header_value("content-type") or "").lower()
             if not any(content_type.startswith(kind) for kind in HTML):
-                count += save_file(page, url, label, course_name, course_dir, hashes)
+                count += save_file(page, url, label, course_name, course_dir, hashes, cache)
                 continue
             if level == depth:
                 continue
             links = content_links(page)
-            print(f"  Ebene {level}: {page.title()} – {len(links)} Links", flush=True)
+            title = page.title()
+            print(f"  Ebene {level}: {title} – {len(links)} Links", flush=True)
+            # The course page title goes first, so sorting knows that a separate ILIAS course
+            # ("LAW 301 Bürgerliches Recht - Tutorium [T]") is a Tutorium.
+            context = label or re.sub(r"^Inhalt:\s*|:\s*ILIAS$", "", title).strip()
             for href, child_label in links:
                 if ilias_url(href) and traversal_key(href) not in visited and (FILE_LINK.search(href) or FOLDER_LINK.search(href)):
-                    queue.append((href, level + 1, f"{label}\n{child_label}".strip()))
+                    queue.append((href, level + 1, f"{context}\n{child_label}".strip()))
         except (Error, URLError, TimeoutError) as exc:
             if page.is_closed():
                 raise RuntimeError("ILIAS-Browser geschlossen. Der Abgleich ist unvollständig; bitte erneut starten.") from exc
@@ -634,9 +789,11 @@ def main() -> None:
         else:
             courses = refresh_courses(page, courses)
         total = 0
+        cache = HashCache(settings.HASH_CACHE_FILE)
+        published = read_json(settings.PUBLISHED_FILE)
         for course_name, starts in courses.items():
             print(f"Kurs: {course_name}", flush=True)
-            total += crawl_course(page, course_name, tuple(starts), root, args.depth)
+            total += crawl_course(page, course_name, tuple(starts), root, args.depth, cache, published)
         context.close()
         browser.close()
     print(f"Fertig: {total} neue Dateien in {root}", flush=True)

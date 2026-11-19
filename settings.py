@@ -12,6 +12,13 @@ SETTINGS_FILE = SUPPORT_DIR / "settings.json"
 COURSES_FILE = SUPPORT_DIR / "courses.json"
 SESSION_FILE = SUPPORT_DIR / "ilias-session.json"
 LOG_FILE = SUPPORT_DIR / "ilias-downloader.log"
+# Downloads land here first (local disk, never offloaded by iCloud/OneDrive) and are then copied
+# into the material folder. Nothing in the material folder is ever overwritten or deleted.
+MIRROR_DIR = SUPPORT_DIR / "Spiegel"
+# Remembers SHA-256 per file (path, size, mtime), so unchanged files are not read again.
+HASH_CACHE_FILE = SUPPORT_DIR / "hash-cache.json"
+# Which mirror files were already copied into the material folder (deleted copies are not restored).
+PUBLISHED_FILE = SUPPORT_DIR / "kopiert.json"
 LOCK_FILE = Path("/private/tmp/ilias-downloader.lock")
 LAUNCH_AGENT_LABEL = "de.ilias-downloader.daily"
 KEYCHAIN_SERVICE = "ILIAS Downloader – Uni Mannheim"

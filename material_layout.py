@@ -3,20 +3,26 @@
 Every course folder gets the same layout:
 
     Vorlesung/                 lecture slides, scripts, handouts
-    Übung/Aufgaben/            exercise sheets, assignments
-    Übung/Loesungen/           solutions to exercises
-    Tutorium/Aufgaben/         tutorial sheets
-    Tutorium/Loesungen/        tutorial solutions
-    Prüfung/Aufgaben/          old exams
-    Prüfung/Loesungen/         exam solutions
-    Prüfung/Aufgaben_mit_Loesungen/
+    Vorlesung/Literatur/       readings
+    Übung/Aufgaben/            exercise sheets (also English "Exercise", "Tutorial")
+    Übung/Loesungen/           their solutions
+    Tutorium/Aufgaben/         Tutorium sheets
+    Tutorium/Loesungen/        their solutions
+    Prüfung/                   exam rules, calculator lists, cover sheets
+    Prüfung/Aufgaben/          old exams, mock exams
+    Prüfung/Loesungen/         exam solutions (also exams that include them)
     Lernmaterial/              vocabulary, grammar, cheat sheets, formula collections
     Organisatorisches/         syllabus, schedules, info sheets
     Sonstiges/                 everything that matches no rule
 
-The folder labels from ILIAS (e.g. a folder called "Tutorium") count as context,
-but the file name decides first. Duplicate detection does not depend on these
-folders, so you can move files around afterwards without re-downloading them.
+The file name decides first. The ILIAS course title and folder labels (e.g. a
+separate course "… - Tutorium" or a folder called "Tutorium") count as context:
+everything there lands under Tutorium unless the name explicitly says Übung,
+Exercise or Tutorial, so FIN 401's exercise sheets in an ILIAS "Tutorium" folder
+still land under Übung. An English "Tutorial" counts as Übung; only "Tutorium"
+leads to the Tutorium folder.
+Duplicate detection does not depend on these folders, so you can move files
+around afterwards without re-downloading them.
 """
 
 from __future__ import annotations
@@ -49,12 +55,9 @@ def download_category(text: str, course: str) -> Path:
 
     if _any(name, ("taschenrechner", "deckblatt", "faq", "klausurregeln")):
         return Path("Prüfung")
-    with_solutions = _any(name, ("with solution", "mit lösung", "mit loesung"))
     # Old exams: "Klausur …", "Exam …", or a semester tag like "HWS 24 Section I …".
     old_exam = re.search(r"^(?:hws|fss|ws|ss)\s?\d{2}\b.*\b(?:section|teil|part)\b", name)
     if old_exam or re.search(r"klausur|exam|prüfung|pruefung|altklausur|probeklausur", name):
-        if with_solutions:
-            return Path("Prüfung/Aufgaben_mit_Loesungen")
         return Path("Prüfung") / ("Loesungen" if solution(name) else "Aufgaben")
     if _any(name, ("organis", "syllabus", "schedule", "zeitplan", "infoblatt", "einteilung", "termine",
                    "modulbeschreibung", "memo", "attendance", "anwesenheit", "certificate", "zertifikat",
@@ -65,9 +68,19 @@ def download_category(text: str, course: str) -> Path:
                    "spickzettel", "merkblatt")):
         return Path("Lernmaterial")
 
-    exercise_words = ("übung", "uebung", "exercise", "assignment", "aufgabe", "blatt", "problem set", "quiz")
-    is_tutorial = "tutor" in name or ("tutor" in context and not _any(name, exercise_words))
-    if is_tutorial or _any(name, exercise_words) or solution(name):
+    # An English "Tutorial" is an exercise session, not a German "Tutorium".
+    exercise_words = ("übung", "uebung", "exercise", "tutorial", "assignment", "aufgabe", "blatt",
+                      "problem set", "quiz")
+    # "FIN_401_EX10_Questions", "Ex 3": numbered exercises without the full word.
+    numbered_exercise = re.search(r"(?:^|[_\W])ex\s?\d", name)
+    exercise_name = numbered_exercise or _any(name, exercise_words)
+    tutorium = re.compile(r"tutori(?:um|en)|tutorat")
+    # A file name that explicitly says exercise wins over an ILIAS course or folder called
+    # "Tutorium": courses like FIN 401 keep their exercise sheets there. Generic words like "Blatt"
+    # or "Aufgabe" do not, so "Blatt 3 … Fälle" from the LAW Tutorium course stays a Tutorium sheet.
+    explicit_exercise = numbered_exercise or _any(name, ("übung", "uebung", "exercise", "tutorial"))
+    is_tutorial = bool(tutorium.search(name) or tutorium.search(context)) and not explicit_exercise
+    if is_tutorial or exercise_name or solution(name):
         kind = "Tutorium" if is_tutorial else "Übung"
         return Path(kind) / ("Loesungen" if solution(name) else "Aufgaben")
 
