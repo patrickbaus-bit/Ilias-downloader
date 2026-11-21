@@ -8,6 +8,8 @@ Every course folder gets the same layout:
     Übung/Loesungen/           their solutions
     Tutorium/Aufgaben/         Tutorium sheets
     Tutorium/Loesungen/        their solutions
+    Tutorium/Folien/, Sachverhalte/, Literatur/, Zusatzfaelle/
+                               only if the ILIAS Tutorium has folders with these names
     Prüfung/                   exam rules, calculator lists, cover sheets
     Prüfung/Aufgaben/          old exams, mock exams
     Prüfung/Loesungen/         exam solutions (also exams that include them)
@@ -42,6 +44,27 @@ def solution(text: str) -> bool:
 
 def _any(text: str, words: tuple[str, ...]) -> bool:
     return any(word in text for word in words)
+
+
+TUTORIUM_PARTS = (  # ILIAS folder word -> subfolder of Tutorium/
+    (("zusatzf",), "Zusatzfaelle"),
+    (("folien", "slides"), "Folien"),
+    (("sachverhalt",), "Sachverhalte"),
+    (("literatur", "reading"), "Literatur"),
+)
+
+
+def _tutorium_part(name: str, context: str) -> str:
+    """Keep the ILIAS folders of a Tutorium course (slides, case texts, readings, extra cases).
+
+    The innermost folder decides; solutions go to Loesungen unless they are extra cases.
+    """
+    labels = context.split("\n")[:-1]
+    for label in reversed(labels):
+        for words, part in TUTORIUM_PARTS:
+            if _any(label, words):
+                return "Loesungen" if solution(name) and part != "Zusatzfaelle" else part
+    return "Loesungen" if solution(name) else "Aufgaben"
 
 
 def download_category(text: str, course: str) -> Path:
@@ -80,14 +103,18 @@ def download_category(text: str, course: str) -> Path:
     # or "Aufgabe" do not, so "Blatt 3 … Fälle" from the LAW Tutorium course stays a Tutorium sheet.
     explicit_exercise = numbered_exercise or _any(name, ("übung", "uebung", "exercise", "tutorial"))
     is_tutorial = bool(tutorium.search(name) or tutorium.search(context)) and not explicit_exercise
-    if is_tutorial or exercise_name or solution(name):
-        kind = "Tutorium" if is_tutorial else "Übung"
-        return Path(kind) / ("Loesungen" if solution(name) else "Aufgaben")
+    if is_tutorial:
+        return Path("Tutorium") / _tutorium_part(name, context)
+    if exercise_name or solution(name):
+        return Path("Übung") / ("Loesungen" if solution(name) else "Aufgaben")
 
     lecture_words = ("vorlesung", "lecture", "slide", "skript", "script", "folie", "handout",
                      "introduction", "einführung", "einfuehrung", "chapter", "kapitel")
     # Lecture parts like "OPM301_II_Optimization" or "FIN 401 – III Valuation".
     lecture_part = re.search(r"^[a-z]{2,4}\s?\d{3}[\s_–-]+(?:[ivx]{1,4}|\d{1,2})[\s_.–-]", name)
+    # Numbered chapters glued to their title, as in LAW 301: "25Pflichtverletzungen", "1PrivatRÖffentlR".
+    raw_name = unicodedata.normalize("NFC", text.rsplit("\n", 1)[-1]).strip()
+    lecture_part = lecture_part or re.match(r"\d{1,2}[A-ZÄÖÜ][a-zäöüß]", raw_name)
     if _any(name, lecture_words) or lecture_part or re.search(r"\bvl\s*\d", name):
         return Path("Vorlesung")
     if _any(context, ("vorlesung", "lecture", "slides", "skript", "folien", "handout", "foliensatz")) or re.search(r"\bvl\s*\d", context):

@@ -124,6 +124,8 @@ Vorlesung/Literatur/       Literatur
 Übung/Loesungen/           Lösungen dazu
 Tutorium/Aufgaben/         Tutoriumsblätter
 Tutorium/Loesungen/
+Tutorium/Folien/ usw.      nur wenn das Tutorium auf ILIAS Ordner „Folien“, „Sachverhalte“,
+                           „Literatur“ oder „Zusatzfälle“ hat
 Prüfung/                   Klausurregeln, Taschenrechnerliste, Deckblatt
 Prüfung/Aufgaben/          Altklausuren, Probeklausuren
 Prüfung/Loesungen/         Lösungen (auch Klausuren mit Lösung)
