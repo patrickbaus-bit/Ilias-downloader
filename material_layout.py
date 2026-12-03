@@ -6,6 +6,7 @@ Every course folder gets the same layout:
     Vorlesung/Literatur/       readings
     Übung/Aufgaben/            exercise sheets (also English "Exercise", "Tutorial")
     Übung/Loesungen/           their solutions
+    Übung/Onlinequiz/Aufgaben/ quizzes on the exercises (and …/Loesungen/)
     Tutorium/Aufgaben/         Tutorium sheets
     Tutorium/Loesungen/        their solutions
     Tutorium/Folien/, Sachverhalte/, Literatur/, Zusatzfaelle/
@@ -106,7 +107,9 @@ def download_category(text: str, course: str) -> Path:
     if is_tutorial:
         return Path("Tutorium") / _tutorium_part(name, context)
     if exercise_name or solution(name):
-        return Path("Übung") / ("Loesungen" if solution(name) else "Aufgaben")
+        # Quizzes on an exercise ("Onlinequiz_Übung 6_Fragen") are their own series.
+        kind = Path("Übung/Onlinequiz") if "quiz" in name else Path("Übung")
+        return kind / ("Loesungen" if solution(name) else "Aufgaben")
 
     lecture_words = ("vorlesung", "lecture", "slide", "skript", "script", "folie", "handout",
                      "introduction", "einführung", "einfuehrung", "chapter", "kapitel")

@@ -122,6 +122,7 @@ Vorlesung/                 Folien, Skripte, Handouts
 Vorlesung/Literatur/       Literatur
 Übung/Aufgaben/            Übungsblätter (auch englische „Exercise“/„Tutorial“)
 Übung/Loesungen/           Lösungen dazu
+Übung/Onlinequiz/Aufgaben/ Quizze zu den Übungen
 Tutorium/Aufgaben/         Tutoriumsblätter
 Tutorium/Loesungen/
 Tutorium/Folien/ usw.      nur wenn das Tutorium auf ILIAS Ordner „Folien“, „Sachverhalte“,
