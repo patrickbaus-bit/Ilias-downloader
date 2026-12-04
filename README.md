@@ -90,6 +90,7 @@ Falls macOS fragt, ob das Terminal auf den Ordner „Dokumente“ zugreifen darf
 | Auch Kurse älterer Semester auswählen | `./run.sh --kurse-waehlen --alle-semester` |
 | Nur Markdown-Kopien erzeugen | `./markdown.sh` |
 | Fehlgeschlagene Markdown-Dateien erneut versuchen | `./markdown.sh --retry-failed` |
+| Vorhandene Dateien nach den aktuellen Regeln neu einsortieren (erst Vorschau) | `./sortieren.sh` / `./sortieren.sh --ausfuehren` |
 | Alles neu einrichten | `./setup.sh` |
 | Zugangsdaten ändern / löschen | Doppelklick auf „Zugangsdaten eingeben.command“ / `./setup.sh --zugangsdaten-loeschen` |
 | Nur Ordner und Optionen ändern | `./setup.sh --ordner` |
@@ -119,6 +120,7 @@ Im Zielordner entsteht ein Unterordner pro Kurs, darin:
 
 ```
 Vorlesung/                 Folien, Skripte, Handouts
+Vorlesung/Week 04 …/ usw.  Wochen, Kapitel und Zusatzfolien wie die Ordner auf ILIAS
 Vorlesung/Literatur/       Literatur
 Übung/Aufgaben/            Übungsblätter (auch englische „Exercise“/„Tutorial“)
 Übung/Loesungen/           Lösungen dazu
@@ -133,7 +135,13 @@ Prüfung/Loesungen/         Lösungen (auch Klausuren mit Lösung)
 Lernmaterial/              Vokabeln, Grammatik, Cheat Sheets, Formelsammlungen
 Organisatorisches/         Syllabus, Termine, Infoblätter
 Sonstiges/                 alles, was keiner Regel entspricht
+AGW …/, Group Presentations/ usw.
+                           eigene ILIAS-Ordner, die zu keinem Bereich passen, mit ihrem ILIAS-Namen
 ```
+
+Zuerst zählen die ILIAS-Ordner: Liegt eine Datei auf ILIAS in „Exams“, „Klausurvorbereitung“, „02_Übung“, „Lecture Notes“ oder „Tutorials“, kommt sie in den passenden Bereich, auch wenn der Dateiname nichts verrät. Erst ohne solche Ordner entscheidet der Dateiname.
+
+Nach einer Änderung der Regeln zeigt `./sortieren.sh`, welche schon vorhandenen Dateien woanders hingehören würden; `./sortieren.sh --ausfuehren` verschiebt sie (samt Markdown-Kopien). Dafür merkt sich jeder Abgleich, in welchem ILIAS-Ordner eine Datei liegt (`herkunft.json`), es muss also seit dem Update einmal ein Abgleich gelaufen sein. Verschoben werden nur Dateien in den Ordnern oben; was du selbst in eigene Ordner gelegt hast, bleibt, wo es ist.
 
 Die Einordnung richtet sich nach Datei- und ILIAS-Ordnernamen. Du kannst Dateien danach frei verschieben oder umbenennen, sie werden trotzdem nicht erneut heruntergeladen. Gibt es eine Datei mit gleichem Namen, aber neuem Inhalt, wird die neue Version mit einem kurzen Kürzel am Namensende daneben gelegt.
 

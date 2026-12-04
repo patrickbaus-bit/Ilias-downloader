@@ -140,6 +140,7 @@ Prüfe, dass Ordner, Kurse und (falls gewünscht) die Uhrzeit stimmen, dass im M
 | `./run.sh --kurse-auflisten [--alle-semester]` | Nur Kurse anzeigen (neuestes Semester bzw. alle), nichts laden |
 | `./run.sh --kurse aktuell` / `--kurse "1 3"` | Kurse wählen (alle des neuesten Semesters, folgt künftig automatisch / nur diese Nummern) und laden |
 | `./markdown.sh [--retry-failed]` | Markdown-Kopien erzeugen |
+| `./sortieren.sh [--ausfuehren]` | Vorhandene Dateien nach aktuellen Regeln neu einsortieren (ohne Option nur Vorschau; vorher Liste der Person zeigen) |
 
 Alles Persönliche liegt in `~/Library/Application Support/ILIAS Downloader/` (Python-Umgebung, `settings.json`, `courses.json`, ILIAS-Sitzung, Protokoll `ilias-downloader.log`), nicht im Repository.
 

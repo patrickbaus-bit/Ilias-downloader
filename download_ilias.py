@@ -518,7 +518,7 @@ def content_links(page: Page) -> list[tuple[str, str]]:
 
 
 def save_file(page: Page, url: str, label: str, course_name: str, course_dir: Path, hashes: set[str],
-              cache: HashCache) -> int:
+              cache: HashCache, origins: dict[str, str]) -> int:
     """Download one file into the mirror (course_dir lies in settings.MIRROR_DIR)."""
     cookies = page.context.cookies([url])
     cookie_header = "; ".join(f"{item['name']}={item['value']}" for item in cookies)
@@ -543,6 +543,7 @@ def save_file(page: Page, url: str, label: str, course_name: str, course_dir: Pa
                 return 0
             digest = digest_builder.hexdigest()
             name = response_filename(response.url, {key.lower(): value for key, value in headers.items()}, label)
+            origins[digest] = f"{label}\n{name}"
             if digest in hashes:
                 print(f"  vorhanden: {name}")
                 return 0
@@ -630,16 +631,19 @@ def crawl_course(page: Page, course_name: str, starts: tuple[str, ...], root: Pa
     # are therefore not downloaded again.
     hashes = target_hashes | existing_hashes(mirror_dir, cache)
     cache.save()
+    all_origins = read_json(settings.ORIGIN_FILE)
+    origins = all_origins.setdefault(course_name, {})
     try:
-        return download_course(page, course_name, starts, mirror_dir, depth, hashes, cache)
+        return download_course(page, course_name, starts, mirror_dir, depth, hashes, cache, origins)
     finally:  # also after an aborted run: what is in the mirror goes into the material folder
+        write_json(settings.ORIGIN_FILE, all_origins)
         publish_course(course_name, settings.MIRROR_DIR, root, cache, published, target_hashes)
         cache.save()
         write_json(settings.PUBLISHED_FILE, published)
 
 
 def download_course(page: Page, course_name: str, starts: tuple[str, ...], course_dir: Path, depth: int,
-                    hashes: set[str], cache: HashCache) -> int:
+                    hashes: set[str], cache: HashCache, origins: dict[str, str]) -> int:
     """Crawl one course on ILIAS and download new files into course_dir (its folder in the mirror)."""
     queue = deque((f"https://{HOST}/goto.php/{start}", 0, "") for start in starts)
     visited: set[str] = set()
@@ -652,7 +656,7 @@ def download_course(page: Page, course_name: str, starts: tuple[str, ...], cours
         visited.add(key)
         try:
             if FILE_LINK.search(url):
-                count += save_file(page, url, label, course_name, course_dir, hashes, cache)
+                count += save_file(page, url, label, course_name, course_dir, hashes, cache, origins)
                 continue
             response = page.goto(url, wait_until="domcontentloaded", timeout=45_000)
             if response is None or not ilias_url(page.url):
@@ -661,7 +665,7 @@ def download_course(page: Page, course_name: str, starts: tuple[str, ...], cours
                 raise RuntimeError("ILIAS-Sitzung abgelaufen. Bitte erneut anmelden und starten.")
             content_type = (response.header_value("content-type") or "").lower()
             if not any(content_type.startswith(kind) for kind in HTML):
-                count += save_file(page, url, label, course_name, course_dir, hashes, cache)
+                count += save_file(page, url, label, course_name, course_dir, hashes, cache, origins)
                 continue
             if level == depth:
                 continue

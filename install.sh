@@ -64,7 +64,7 @@ fi
 print "Lade den Browser für die ILIAS-Anmeldung …"
 "$venv/bin/python" -m playwright install webkit
 
-chmod +x run.sh setup.sh markdown.sh "Zugangsdaten eingeben.command"
+chmod +x run.sh setup.sh markdown.sh sortieren.sh "Zugangsdaten eingeben.command"
 # Aus dem Internet geladene ZIP-Dateien sind markiert; sonst blockiert macOS den Doppelklick auf .command-Dateien.
 xattr -dr com.apple.quarantine . 2>/dev/null || true
 

@@ -19,6 +19,9 @@ MIRROR_DIR = SUPPORT_DIR / "Spiegel"
 HASH_CACHE_FILE = SUPPORT_DIR / "hash-cache.json"
 # Which mirror files were already copied into the material folder (deleted copies are not restored).
 PUBLISHED_FILE = SUPPORT_DIR / "kopiert.json"
+# Where each file lies on ILIAS (course title, folders, link label, file name), per course and
+# SHA-256. Lets ./sortieren.sh move files that were sorted by older rules.
+ORIGIN_FILE = SUPPORT_DIR / "herkunft.json"
 LOCK_FILE = Path("/private/tmp/ilias-downloader.lock")
 LAUNCH_AGENT_LABEL = "de.ilias-downloader.daily"
 KEYCHAIN_SERVICE = "ILIAS Downloader – Uni Mannheim"
